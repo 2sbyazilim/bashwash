@@ -712,7 +712,7 @@ const auth = getAuth(firebaseApp);
 const db = getFirestore(firebaseApp);
 const cloudDoc = doc(db, "garageData", "main");
 // Firebase Console > Proje ayarları > Cloud Messaging > Web Push sertifikaları > "Anahtar çifti" değerini buraya yapıştırın.
-const VAPID_KEY = "";
+const VAPID_KEY = "BHgRwyUe9801emYGlpP43ucB6T68sTN6IhQeEeGk9R-5igJYept2I884-CjLk4luttBcdRsEKPLSqbXWUUi7BYg";
 async function bildirimKaydet(sessiz){
   if(!VAPID_KEY||!("Notification" in window)||!("serviceWorker" in navigator)||Notification.permission!=="granted"||!auth.currentUser)return false;
   try{

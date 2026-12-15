@@ -694,8 +694,8 @@ tick();sp.addEventListener("click",function(){if(Date.now()-t0>900)done()});})()
 
 <script type="module">
 import { initializeApp } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-app.js";
-import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-auth.js";
-import { getFirestore, doc, getDoc, setDoc, serverTimestamp } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-firestore.js";
+import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut, createUserWithEmailAndPassword } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-auth.js";
+import { getFirestore, doc, getDoc, setDoc, updateDoc, collection, getDocs, serverTimestamp } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-firestore.js";
 import { getMessaging, getToken } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-messaging.js";
 
 const firebaseConfig = {
@@ -1352,13 +1352,55 @@ function rRaporEski(){
   <div class="c4"><div class="card"><h5>En Değerli Müşteriler</h5>${customers.map((m,i)=>`<div class="fx jb ac mb"><span>${i+1}. <b>${esc(m.ad||m.plaka)}</b><div class="mu sm">${m.n} ziyaret</div></span><b class="y">${tl(m.top)}</b></div>`).join("")||'<div class="mu">Müşteri yok.</div>'}</div></div></div>
   <div class="card mt"><h5>Finansal Özet — Bu Ay</h5><div class="row"><div class="c3"><div class="kpi"><div class="l">Ciro (tahsil)</div><div class="v y">${tl(sum(month,j=>j.tutar))}</div></div></div><div class="c3"><div class="kpi"><div class="l">Gider</div><div class="v no">${tl(gAy)}</div></div></div><div class="c3"><div class="kpi"><div class="l">Araç</div><div class="v">${adet(month)}</div></div></div><div class="c3"><div class="kpi"><div class="l">Ortalama Sepet</div><div class="v">${month.length?money(sum(month,j=>j.tutar)/month.length):money(0)}</div></div></div></div></div>`}
 function rLog(){const rows=LOG.slice(0,250);$("#view").innerHTML=`<div class="card"><div class="fx jb ac mb"><div><h5 style="margin-bottom:3px">İşlem Geçmişi</h5><div class="mu sm">Kim, ne zaman, ne yaptı?</div></div><button class="btn d s" id="logclear">Temizle</button></div><div class="tw"><table class="tb"><thead><tr><th>Tarih</th><th>Kullanıcı</th><th>İşlem</th><th>Detay</th></tr></thead><tbody>${rows.map(x=>`<tr><td class="sm">${new Date(x.t).toLocaleString("tr-TR")}</td><td class="b">${esc(x.u)}</td><td><span class="badge m">${esc(x.action)}</span></td><td>${esc(x.detail)}</td></tr>`).join("")||'<tr><td colspan="4" class="mu">Henüz işlem kaydı yok.</td></tr>'}</tbody></table></div></div>`;$("#logclear").onclick=()=>{if(confirm("İşlem geçmişi silinsin mi?")){LOG=[];saveAll();render()}}}
-function rKul(){
+async function yeniHesapOlustur(name,email,password,role){
+  // Ikinci bir Firebase uygulamasi kullanilir; boylece yonetici oturumu kapanmaz.
+  const sec=initializeApp(firebaseConfig,"ikincil-"+Date.now());
+  const secAuth=getAuth(sec);
+  try{
+    const cred=await createUserWithEmailAndPassword(secAuth,email,password);
+    await setDoc(doc(db,"users",cred.user.uid),{name,email,role,active:true,createdAt:serverTimestamp()});
+    await signOut(secAuth);
+    return cred.user.uid;
+  }finally{try{await signOut(secAuth)}catch(e){}}
+}
+async function rKul(){
   const u=me()||{};
-  $("#view").innerHTML=`<div class="row"><div class="c5"><div class="card"><h5>Aktif Hesap</h5><div class="kc"><b>👤 ${esc(u.ad||"-")}</b><div class="mu sm mt">${esc(u.email||"")}</div><span class="badge ${u.rol==="Yönetici"?"k":"w"} mt">${esc(u.rol||"")}</span></div><div class="hint mt">Yönetici ve personel hesapları Firebase Authentication üzerinden giriş yapar. Burada oluşturulan yerel kullanıcılar Firebase hesabı olmadığı için bu ekrandaki eski kullanıcı ekleme/şifre alanları kaldırıldı.</div></div></div>
-  <div class="c7"><div class="card"><h5>Yeni Personel Hesabı Oluşturma</h5><ol style="padding-left:20px;line-height:1.8"><li>Firebase Console → <b>Authentication → Users</b> bölümüne gir.</li><li><b>Add user</b> ile personelin e-posta ve şifresini oluştur.</li><li>Oluşan kullanıcının <b>UID</b> değerini kopyala.</li><li>Firestore Database → <b>users</b> koleksiyonuna git ve belge kimliği olarak UID'yi kullan.</li><li>Belgeye aşağıdaki alanları ekle:</li></ol><pre class="fc" style="white-space:pre-wrap;padding:12px">name: "Personelin Adı"  (string)
-email: "personel@ornek.com"  (string)
-role: "staff"  (string)
-active: true  (boolean)</pre><div class="hint info mt">Yönetici hesabında role değeri <b>admin</b>, personel hesabında <b>staff</b> olmalı. Her iki hesapta da active değeri true olmalı. Personel giriş yaptığında yalnızca Araç Takibi, Randevular, Müşteri & Veresiye, WhatsApp ve Akıllı Stok bölümlerini görür.</div></div></div></div>`;
+  if(u.rol!=="Yönetici"){$("#view").innerHTML=`<div class="card"><h5>Kullanıcılar</h5><div class="mu">Bu bölüm yalnızca yönetici içindir.</div></div>`;return}
+  $("#view").innerHTML=`<div class="row"><div class="c5"><div class="card"><h5>Yeni Hesap Ekle</h5>
+  <label class="l">Ad Soyad</label><input id="knAd" class="fc mb" placeholder="Personelin adı">
+  <label class="l">E-posta</label><input id="knMail" type="email" class="fc mb" placeholder="personel@ornek.com">
+  <label class="l">Şifre (en az 6 karakter)</label><input id="knPw" type="text" class="fc mb" autocomplete="off">
+  <label class="l">Rol</label><select id="knRol" class="fc mb"><option value="staff">Personel</option><option value="admin">Yönetici</option></select>
+  <button class="btn p" id="knEkle">Hesabı Oluştur</button><div class="hint info mt" id="knMsg">Hesap hem Firebase Authentication'da hem de users koleksiyonunda otomatik oluşturulur.</div></div></div>
+  <div class="c7"><div class="card"><h5>Hesaplar</h5><div class="tw"><table class="tb"><thead><tr><th>Ad</th><th>E-posta</th><th>Rol</th><th>Durum</th><th></th></tr></thead><tbody id="knList"><tr><td colspan="5" class="mu">Yükleniyor…</td></tr></tbody></table></div></div></div></div>`;
+  const yukle=async()=>{
+    try{
+      const snap=await getDocs(collection(db,"users"));
+      const rows=snap.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>String(a.name||"").localeCompare(String(b.name||""),"tr"));
+      $("#knList").innerHTML=rows.map(r=>`<tr><td class="b">${esc(r.name||"-")}</td><td>${esc(r.email||"")}</td><td><span class="badge ${r.role==="admin"?"k":"w"}">${r.role==="admin"?"Yönetici":"Personel"}</span></td><td>${r.active===true?"Aktif":"Pasif"}</td><td>${r.id===CURUSER?'<span class="mu sm">sen</span>':`<button class="btn s" data-uid="${esc(r.id)}" data-act="${r.active===true?0:1}">${r.active===true?"Pasifleştir":"Aktifleştir"}</button>`}</td></tr>`).join("")||'<tr><td colspan="5" class="mu">Hesap yok.</td></tr>';
+      document.querySelectorAll("#knList button[data-uid]").forEach(b=>b.onclick=async()=>{
+        try{await updateDoc(doc(db,"users",b.dataset.uid),{active:b.dataset.act==="1"});toast("Güncellendi ✓");yukle()}catch(e){console.error(e);toast("Güncellenemedi. Firestore kurallarını kontrol edin")}
+      });
+    }catch(e){console.error(e);$("#knList").innerHTML='<tr><td colspan="5" class="mu">Liste okunamadı. Firestore güvenlik kurallarını kontrol edin.</td></tr>'}
+  };
+  yukle();
+  $("#knEkle").onclick=async()=>{
+    const name=$("#knAd").value.trim(),email=$("#knMail").value.trim(),pw=$("#knPw").value,role=$("#knRol").value,btn=$("#knEkle"),msg=$("#knMsg");
+    if(!name||!email||pw.length<6){msg.textContent="Ad, e-posta ve en az 6 karakterlik şifre gerekli.";return}
+    btn.disabled=true;btn.textContent="Oluşturuluyor…";
+    try{
+      await yeniHesapOlustur(name,email,pw,role);
+      logAct("Hesap oluşturuldu",email+" ("+role+")");
+      toast("Hesap oluşturuldu ✓");
+      $("#knAd").value="";$("#knMail").value="";$("#knPw").value="";msg.textContent="Hesap oluşturuldu. Kişi bu e-posta ve şifreyle giriş yapabilir.";
+      yukle();
+    }catch(e){
+      console.error(e);
+      const m={"auth/email-already-in-use":"Bu e-posta zaten kayıtlı.","auth/invalid-email":"E-posta geçersiz.","auth/weak-password":"Şifre çok zayıf.","auth/operation-not-allowed":"Firebase'de E-posta/Şifre girişi kapalı. Authentication → Sign-in method bölümünden açın.","permission-denied":"Firestore kuralları users koleksiyonuna yazmaya izin vermiyor."};
+      msg.textContent=m[e.code]||("Hata: "+(e.message||e.code));
+    }
+    btn.disabled=false;btn.textContent="Hesabı Oluştur";
+  };
 }
 
 // ================================================================

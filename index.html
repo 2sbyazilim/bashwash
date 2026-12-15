@@ -857,6 +857,9 @@ function applyStockForJob(j,sign=1,items=j.kalemler||[]){(items||[]).forEach(k=>
 const sess={get(){try{return sessionStorage.getItem("ko_sess")||localStorage.getItem("ko_sess2")}catch(e){return null}},set(id,rem){try{sessionStorage.setItem("ko_sess",id);if(rem)localStorage.setItem("ko_sess2",id);else localStorage.removeItem("ko_sess2")}catch(e){}},clear(){try{sessionStorage.removeItem("ko_sess");localStorage.removeItem("ko_sess2")}catch(e){}}};
 async function hs(s){try{const b=await crypto.subtle.digest("SHA-256",new TextEncoder().encode("efe-garage|"+s));return [...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,"0")).join("")}catch(e){let h=5381;for(const c of "efe|"+s)h=((h<<5)+h+c.charCodeAt(0))|0;return "x"+h}}
 const me=()=>USERS.find(u=>u.id===CURUSER);
+// Yönetici, personel listesine ayrı bir çalışan kaydı eklemeden de yıkayan kişi olarak seçilebilir.
+const MANAGER_WORKER_ID="__manager__";
+const yikayanAdi=j=>j?.pid===MANAGER_WORKER_ID?(me()?.ad||"Yönetici"):(P.find(x=>x.id===j?.pid)?.ad||"");
 const isAdmin=()=>me()?.rol==="Yönetici";
 const canPage=p=>{const a=ROLES[me()?.rol];return !a||a.includes(p)};
 let fail=0,lockUntil=0;
@@ -890,10 +893,10 @@ function boot(){
         return;
       }
       const profile=profileSnap.data();
-      if(profile.active!==true || profile.role!=="admin"){
+      if(profile.active!==true || !["admin","staff"].includes(profile.role)){
         await signOut(auth);
         cloudReady=false;cloudUser=null;showLogin();
-        lerr("Bu aşamada yalnızca etkin yönetici hesabı giriş yapabilir.");
+        lerr("Bu hesap etkin değil veya rolü tanımlı değil. users/{UID} profilindeki active ve role alanlarını kontrol edin.");
         return;
       }
       const roleLabel=profile.role==="admin"?"Yönetici":"Personel";
@@ -1036,7 +1039,7 @@ function openDr(pre={},editId=null){
     <div class="ya-list" id="oneri"></div><div class="ya-cars" id="araclar"></div>
     <div><label class="l" for="tel">Telefon</label><input id="tel" class="fc" type="tel" placeholder="05xx xxx xx xx" value="${esc(pre.tel||"")}"></div></section>
   <section><h4>Hizmetler</h4><div class="ya-hz" id="hz"></div></section>
-  <section><h4>Yıkayan personel</h4>${seg("pid",pre.pid||"",[["","Seçilmedi"],...P.map(p=>[p.id,p.ad])])}
+  <section><h4>Yıkayan kişi</h4>${seg("pid",pre.pid||"",[["","Seçilmedi"],[MANAGER_WORKER_ID,me()?.ad||"Yönetici"],...P.map(p=>[p.id,p.ad])])}
     <input id="not" class="fc" aria-label="Not" placeholder="Not: çizik, leke…" value="${esc(pre.not||"")}"></section>
   ${editingId&&pre.durum==="teslim"?`<section><h4>Ödeme türü</h4>${seg("editOdeme",pre.odeme||"",[["Nakit","Nakit"],["Kart","Kart"],["Veresiye","Veresiye"]])}<div class="sm mu">Veresiye alacak listesine eklenir; Nakit veya Kart tahsil edilmiş sayılır.</div></section>`:""}
   </div>
@@ -1137,11 +1140,11 @@ function rPanel(){
 // ================================================================
 // ARAÇ TAKİBİ (kanban)
 // ================================================================
-function kc(j){const p=P.find(x=>x.id===j.pid),dk=j.durum==="yikaniyor"&&j.bas?Math.round((Date.now()-new Date(j.bas))/60000):null;
+function kc(j){const yikayan=yikayanAdi(j),dk=j.durum==="yikaniyor"&&j.bas?Math.round((Date.now()-new Date(j.bas))/60000):null;
   const link=j.durum==="hazir"?wa(j.tel,`Merhaba ${j.musteri||""}, ${j.plaka} plakalı aracınız hazır. ${S.ad}`):"";
   return `<div class="kc"><div class="fx jb ac"><span class="plate">${esc(j.plaka)}</span><span class="mu sm">${hm(j.tarih)}${dk!==null?` · <b class="${dk>45?"no":"y"}">⏱ ${dk} dk${dk>45?" ⚠":""}</b>`:""}</span></div>
   <div class="mt" style="margin-top:9px"><b>${esc(j.musteri)||"—"}</b> ${j.musteriTuru==="firma"?'<span class="badge r">Firma</span>':""} <span class="mu sm">${esc(j.marka)||TIP[j.tip].split(" ")[0]}</span></div><div class="sm mu">${j.kalemler.map(k=>esc(k.ad)).join(" · ")}</div>${j.not?`<div class="sm mu">📝 ${esc(j.not)}</div>`:""}
-  <div class="fx jb ac mt" style="margin-top:9px"><span class="b y" style="font-size:16px">${tl(j.tutar)}${j.indirim?` <span class="sm">🎁%${j.indirim}</span>`:""}</span>${p?`<span class="badge w">🧑‍🔧 ${esc(p.ad)}</span>`:""}</div>
+  <div class="fx jb ac mt" style="margin-top:9px"><span class="b y" style="font-size:16px">${tl(j.tutar)}${j.indirim?` <span class="sm">🎁%${j.indirim}</span>`:""}</span>${yikayan?`<span class="badge w">🧑‍🔧 ${esc(yikayan)}</span>`:""}</div>
   <div class="fx fw g2 mt" style="margin-top:10px">${aksiyon(j)}${link?`<a class="btn g s" href="${link}" target="_blank" rel="noopener">💬 Haber Ver</a>`:""}<button class="btn s" data-edit="${j.id}">✏️ Düzenle</button>${isAdmin()?`<button class="btn d s" data-a="sil" data-id="${j.id}">✕</button>`:""}</div></div>`}
 function rArac(){const f=j=>!q||(j.plaka+" "+j.musteri).toLowerCase().includes(q.toLowerCase());const l=aktif().filter(f).sort((a,b)=>a.tarih.localeCompare(b.tarih));
   const col=(d,t,c)=>{const x=l.filter(j=>j.durum===d);return `<div class="col"><h6><i style="background:${c}"></i>${t}<span>${x.length}</span></h6>${x.map(kc).join("")||'<div class="mu sm" style="padding:8px">Boş</div>'}</div>`};
@@ -1350,12 +1353,13 @@ function rRaporEski(){
   <div class="card mt"><h5>Finansal Özet — Bu Ay</h5><div class="row"><div class="c3"><div class="kpi"><div class="l">Ciro (tahsil)</div><div class="v y">${tl(sum(month,j=>j.tutar))}</div></div></div><div class="c3"><div class="kpi"><div class="l">Gider</div><div class="v no">${tl(gAy)}</div></div></div><div class="c3"><div class="kpi"><div class="l">Araç</div><div class="v">${adet(month)}</div></div></div><div class="c3"><div class="kpi"><div class="l">Ortalama Sepet</div><div class="v">${month.length?money(sum(month,j=>j.tutar)/month.length):money(0)}</div></div></div></div></div>`}
 function rLog(){const rows=LOG.slice(0,250);$("#view").innerHTML=`<div class="card"><div class="fx jb ac mb"><div><h5 style="margin-bottom:3px">İşlem Geçmişi</h5><div class="mu sm">Kim, ne zaman, ne yaptı?</div></div><button class="btn d s" id="logclear">Temizle</button></div><div class="tw"><table class="tb"><thead><tr><th>Tarih</th><th>Kullanıcı</th><th>İşlem</th><th>Detay</th></tr></thead><tbody>${rows.map(x=>`<tr><td class="sm">${new Date(x.t).toLocaleString("tr-TR")}</td><td class="b">${esc(x.u)}</td><td><span class="badge m">${esc(x.action)}</span></td><td>${esc(x.detail)}</td></tr>`).join("")||'<tr><td colspan="4" class="mu">Henüz işlem kaydı yok.</td></tr>'}</tbody></table></div></div>`;$("#logclear").onclick=()=>{if(confirm("İşlem geçmişi silinsin mi?")){LOG=[];saveAll();render()}}}
 function rKul(){
-  $("#view").innerHTML=`<div class="row"><div class="c4"><div class="card"><h5>Kullanıcı Ekle</h5><label class="l">Ad</label><input id="ua" class="fc mb" placeholder="Örn. Mehmet"><label class="l">Rol</label><select id="ur" class="fc mb">${Object.keys(ROLES).map(r=>`<option>${r}</option>`).join("")}</select><label class="l">Şifre (en az 4 karakter)</label><input id="up" type="password" class="fc mb" autocomplete="new-password"><button class="btn p" id="ue">＋ Kullanıcı Ekle</button>
-  <div class="hint mt"><b>Personel</b> rolü: araç takibi, randevu, müşteri/veresiye, WhatsApp ve stok ekranlarını kullanır; muhasebe, rapor, fiyat, ayar ve kullanıcıları göremez, kayıt silemez.</div>
-  <div class="hint info mt">Not: Veriler Firebase Firestore ile ortak kullanılır. Erişim Firebase Authentication hesabı gerektirir; personel hesaplarını Firebase Console üzerinden ekleyin.</div></div></div>
-  <div class="c8"><div class="card"><h5>Kullanıcılar</h5>${USERS.map(u=>`<div class="kc"><div class="fx jb ac fw g2"><div><b>👤 ${esc(u.ad)}</b> <span class="badge ${u.rol==="Yönetici"?"k":"w"}">${esc(u.rol)}</span>${u.id===CURUSER?' <span class="badge o">Aktif</span>':""}${u.ph?"":' <span class="badge rd">Şifre yok</span>'}</div>${u.id!=="u1"&&u.id!==CURUSER?`<button class="btn d s" data-ud="${u.id}">Sil</button>`:""}</div><div class="fx g2 mt"><input class="fc" type="password" placeholder="Yeni şifre" data-pw="${u.id}" autocomplete="new-password"><button class="btn s p" data-pws="${u.id}">Şifreyi Kaydet</button></div></div>`).join("")}</div></div></div>`;
-  $("#ue").onclick=async()=>{const ad=$("#ua").value.trim(),pw=$("#up").value;if(!ad)return toast("Ad girin");if(pw.length<4)return toast("Şifre en az 4 karakter");USERS.push({id:uid(),ad,rol:$("#ur").value,ph:await hs(pw)});saveAll();logAct("Kullanıcı eklendi",ad);render()};
-  document.querySelectorAll("[data-pws]").forEach(b=>b.onclick=async()=>{const v=document.querySelector(`[data-pw="${b.dataset.pws}"]`).value;if(v.length<4)return toast("Şifre en az 4 karakter");const u=USERS.find(x=>x.id===b.dataset.pws);u.ph=await hs(v);saveAll();logAct("Şifre güncellendi",u.ad);toast("Şifre güncellendi ✓");render()})}
+  const u=me()||{};
+  $("#view").innerHTML=`<div class="row"><div class="c5"><div class="card"><h5>Aktif Hesap</h5><div class="kc"><b>👤 ${esc(u.ad||"-")}</b><div class="mu sm mt">${esc(u.email||"")}</div><span class="badge ${u.rol==="Yönetici"?"k":"w"} mt">${esc(u.rol||"")}</span></div><div class="hint mt">Yönetici ve personel hesapları Firebase Authentication üzerinden giriş yapar. Burada oluşturulan yerel kullanıcılar Firebase hesabı olmadığı için bu ekrandaki eski kullanıcı ekleme/şifre alanları kaldırıldı.</div></div></div>
+  <div class="c7"><div class="card"><h5>Yeni Personel Hesabı Oluşturma</h5><ol style="padding-left:20px;line-height:1.8"><li>Firebase Console → <b>Authentication → Users</b> bölümüne gir.</li><li><b>Add user</b> ile personelin e-posta ve şifresini oluştur.</li><li>Oluşan kullanıcının <b>UID</b> değerini kopyala.</li><li>Firestore Database → <b>users</b> koleksiyonuna git ve belge kimliği olarak UID'yi kullan.</li><li>Belgeye aşağıdaki alanları ekle:</li></ol><pre class="fc" style="white-space:pre-wrap;padding:12px">name: "Personelin Adı"  (string)
+email: "personel@ornek.com"  (string)
+role: "staff"  (string)
+active: true  (boolean)</pre><div class="hint info mt">Yönetici hesabında role değeri <b>admin</b>, personel hesabında <b>staff</b> olmalı. Her iki hesapta da active değeri true olmalı. Personel giriş yaptığında yalnızca Araç Takibi, Randevular, Müşteri & Veresiye, WhatsApp ve Akıllı Stok bölümlerini görür.</div></div></div></div>`;
+}
 
 // ================================================================
 // AYARLAR & YEDEK

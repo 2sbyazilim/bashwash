@@ -699,13 +699,13 @@ import { getFirestore, doc, getDoc, setDoc, serverTimestamp } from "https://www.
 import { getMessaging, getToken } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-messaging.js";
 
 const firebaseConfig = {
-  apiKey: "AIzaSyDm91LFXiKe8L2Jh8mjPCXLWz2_tn_U4Io",
-  authDomain: "efegarage-d77a0.firebaseapp.com",
-  projectId: "efegarage-d77a0",
-  storageBucket: "efegarage-d77a0.firebasestorage.app",
-  messagingSenderId: "638168658012",
-  appId: "1:638168658012:web:ef8b35fdb44f728d08b699",
-  measurementId: "G-BF1PGBX83F"
+  apiKey: "AIzaSyDlVgk6XsZ6IyEQxufYDROt0wkNKaySf8g",
+  authDomain: "bashwash-c8da2.firebaseapp.com",
+  projectId: "bashwash-c8da2",
+  storageBucket: "bashwash-c8da2.firebasestorage.app",
+  messagingSenderId: "856240707873",
+  appId: "1:856240707873:web:386c518728eba4e9114660",
+  measurementId: "G-31XWW1XRJT"
 };
 const firebaseApp = initializeApp(firebaseConfig);
 const auth = getAuth(firebaseApp);
@@ -716,7 +716,7 @@ const VAPID_KEY = "";
 async function bildirimKaydet(sessiz){
   if(!VAPID_KEY||!("Notification" in window)||!("serviceWorker" in navigator)||Notification.permission!=="granted"||!auth.currentUser)return false;
   try{
-    const reg=await navigator.serviceWorker.register("sw.js");await navigator.serviceWorker.ready;
+    const reg=await navigator.serviceWorker.register("/bashwash/sw.js");await navigator.serviceWorker.ready;
     const token=await getToken(getMessaging(firebaseApp),{vapidKey:VAPID_KEY,serviceWorkerRegistration:reg});
     if(!token)return false;
     const u=USERS.find(x=>x.id===CURUSER)||{},pe=P.find(x=>String(x.ad).trim().toLocaleLowerCase("tr-TR")===String(u.ad||"").trim().toLocaleLowerCase("tr-TR"));
@@ -763,18 +763,19 @@ if(window.matchMedia){
   media.addEventListener?.("change",()=>{if(themePreference==="system")applyTheme()});
 }
 
-let H=ld("ko_h",DEF_H),J=ld("ko_j",[]),G=ld("ko_g",[]),P=ld("ko_p",[]),K=ld("ko_k",DEF_K),R=ld("ko_r",[]),C=ld("ko_customers",[]);
-let LOG=ld("ko_log",[]),USERS=ld("ko_users",[{id:"u1",ad:"Yönetici",rol:"Yönetici"}]),CURUSER=ld("ko_curuser","u1");
+// Yeni Firebase projesi boş başlatılır. Eski cihaz localStorage kayıtları içeri alınmaz.
+let H=DEF_H.map(h=>({...h,stok:[]})),J=[],G=[],P=[],K=DEF_K.map(k=>({...k})),R=[],C=[];
+let LOG=[],USERS=[],CURUSER=null;
 H=H.map(h=>({...h,stok:h.stok||[]}));
 // Personel primi: araç tipine göre sabit tutar. Eski (yüzde) kayıtlar 0'a döner, Personel sayfasından yeniden girilir.
 P=P.map(p=>({id:p.id||uid(),ad:p.ad||"Personel",prim:{sedan:Number(p.prim?.sedan??0)||0,suv:Number(p.prim?.suv??0)||0,ticari:Number(p.prim?.ticari??0)||0}}));
-let S={ad:"BAŞWASH",tel:"",adres:"",loy:10,ind:50,hedef:3000,acilis:8,kapanis:20,kap:2,slot:60,...ld("ko_s",{})};
+let S={ad:"BAŞWASH",tel:"",adres:"",loy:10,ind:50,hedef:3000,acilis:8,kapanis:20,kap:2,slot:60};
 if(!S.ad||/^(efe garage|kanki oto yıkama)$/i.test(S.ad.trim()))S.ad="BAŞWASH";
 J=J.map(j=>j.durum==="odendi"?{...j,durum:"teslim",tahsil:j.odemeTarih||j.tarih}:j);
 try{localStorage.removeItem("ko_kp")}catch(e){}
 let page="panel",donem="ay",q="",mqv="",editingId=null;
 const saveAll=()=>{
-  sv("ko_h",H);sv("ko_j",J);sv("ko_g",G);sv("ko_p",P);sv("ko_k",K);sv("ko_r",R);sv("ko_customers",C);sv("ko_s",S);sv("ko_log",LOG);sv("ko_users",USERS);sv("ko_curuser",CURUSER);
+  // İşletme verileri artık localStorage'a yazılmaz; tek kaynak yeni Firestore projesidir.
   if(cloudReady && auth.currentUser) syncCloud();
 };
 async function syncCloud(){
@@ -804,7 +805,9 @@ async function loadCloudData(){
       ["ko_h","ko_j","ko_g","ko_p","ko_k","ko_r","ko_s","ko_log","ko_kp"].forEach(k=>{});
       sv("ko_h",H);sv("ko_j",J);sv("ko_g",G);sv("ko_p",P);sv("ko_k",K);sv("ko_r",R);sv("ko_customers",C);sv("ko_s",S);sv("ko_log",LOG);
     }else{
-      // İlk oturum açan cihazdaki mevcut kayıtları bir defa buluta aktar.
+      // Yeni proje ilk kez açılıyor: yalnızca temiz varsayılanları oluştur; cihazdaki eski kayıtları aktarma.
+      H=DEF_H.map(h=>({...h,stok:[]}));J=[];G=[];P=[];K=DEF_K.map(k=>({...k}));R=[];C=[];LOG=[];
+      S={ad:"BAŞWASH",tel:"",adres:"",loy:10,ind:50,hedef:3000,acilis:8,kapanis:20,kap:2,slot:60};
       cloudReady=true;
       await syncCloud();
     }
@@ -878,12 +881,27 @@ function boot(){
     if(!user){cloudReady=false;cloudUser=null;showLogin();return}
     cloudUser=user;
     try{
+      // Her kullanıcı kendi UID'siyle users/{UID} profilini okumalıdır.
+      const profileSnap=await getDoc(doc(db,"users",user.uid));
+      if(!profileSnap.exists()){
+        await signOut(auth);
+        cloudReady=false;cloudUser=null;showLogin();
+        lerr("Bu hesap için BAŞWASH kullanıcı profili bulunamadı. Firebase users koleksiyonundaki UID kaydını kontrol edin.");
+        return;
+      }
+      const profile=profileSnap.data();
+      if(profile.active!==true || profile.role!=="admin"){
+        await signOut(auth);
+        cloudReady=false;cloudUser=null;showLogin();
+        lerr("Bu aşamada yalnızca etkin yönetici hesabı giriş yapabilir.");
+        return;
+      }
+      const roleLabel=profile.role==="admin"?"Yönetici":"Personel";
+      USERS=[{id:user.uid,ad:String(profile.name||user.email||roleLabel),rol:roleLabel,email:user.email||profile.email||""}];
+      CURUSER=user.uid;
       await loadCloudData();
       migrateCustomers();
-      CURUSER="u1";
-      if(!USERS.some(u=>u.id==="u1"))USERS.unshift({id:"u1",ad:"Yönetici",rol:"Yönetici"});
       $("#lg").classList.add("hid");
-      saveAll();
       page=canPage("panel")?"panel":"arac";
       render();
     }catch(e){
@@ -1361,7 +1379,7 @@ function rAyar(){
   $("#themeSelect").onchange=e=>setTheme(e.target.value);
   const bd=()=>{const t=$("#bdurum");if(!("Notification" in window)||!("serviceWorker" in navigator)){t.textContent="Bu tarayıcı bildirimleri desteklemiyor. iPhone'da siteyi önce Ana Ekrana ekleyin.";return}
     t.textContent={granted:"Bildirimler bu cihazda açık.",denied:"Bildirimler engellenmiş. Tarayıcı ayarlarından izin verin.",default:"Bu cihazda bildirim henüz açılmadı."}[Notification.permission]};
-  const bgonder=async()=>{const r=await navigator.serviceWorker.register("sw.js");await navigator.serviceWorker.ready;
+  const bgonder=async()=>{const r=await navigator.serviceWorker.register("/bashwash/sw.js");await navigator.serviceWorker.ready;
     await r.showNotification("BAŞWASH",{body:"Araç hazır: 06 ABC 123 yıkandı, teslime hazır.",icon:"baswash-ikon/icon-192.png",badge:"baswash-ikon/icon-192.png"})};
   $("#bizin").onclick=async()=>{try{if(!("Notification" in window))return bd();if(!VAPID_KEY)return toast("Önce VAPID anahtarını koda ekleyin");await Notification.requestPermission();bd();if(Notification.permission==="granted"&&await bildirimKaydet())toast("Bu cihaz bildirim alacak ✓")}catch(e){toast("Bildirim açılamadı")}};
   $("#btest").onclick=async()=>{try{if(!("Notification" in window)||!("serviceWorker" in navigator))return bd();if(Notification.permission!=="granted")await Notification.requestPermission();bd();if(Notification.permission==="granted")await bgonder();else toast("Önce bildirime izin verin")}catch(e){toast("Bildirim için siteyi https adresinden açın")}};

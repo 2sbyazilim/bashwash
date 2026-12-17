@@ -711,13 +711,9 @@ const firebaseApp = initializeApp(firebaseConfig);
 const auth = getAuth(firebaseApp);
 const db = getFirestore(firebaseApp);
 const cloudDoc = doc(db, "garageData", "main");
-// TESTER hesabı: yalnızca oturum açar; işletme verileri bellekte tutulur, Firestore kullanılmaz.
-const TESTER_EMAIL = "beratberke2002@gmail.com";
-let testerMode = false;
 // Firebase Console > Proje ayarları > Cloud Messaging > Web Push sertifikaları > "Anahtar çifti" değerini buraya yapıştırın.
 const VAPID_KEY = "BHgRwyUe9801emYGlpP43ucB6T68sTN6IhQeEeGk9R-5igJYept2I884-CjLk4luttBcdRsEKPLSqbXWUUi7BYg";
 async function bildirimKaydet(sessiz){
-  if(testerMode)return false; // Tester cihaz tokenı Firestore'a yazılmaz.
   if(!VAPID_KEY||!("Notification" in window)||!("serviceWorker" in navigator)||Notification.permission!=="granted"||!auth.currentUser)return false;
   try{
     const reg=await navigator.serviceWorker.register("/bashwash/sw.js");await navigator.serviceWorker.ready;
@@ -781,12 +777,10 @@ J=J.map(j=>j.durum==="odendi"?{...j,durum:"teslim",tahsil:j.odemeTarih||j.tarih}
 try{localStorage.removeItem("ko_kp")}catch(e){}
 let page="panel",donem="ay",q="",mqv="",editingId=null;
 const saveAll=()=>{
-  if(testerMode)return; // Tester işlemleri yalnızca geçici bellekte kalır.
   // İşletme verileri artık localStorage'a yazılmaz; tek kaynak yeni Firestore projesidir.
   if(cloudReady && auth.currentUser) syncCloud();
 };
 async function syncCloud(){
-  if(testerMode)return;
   if(!cloudReady || !auth.currentUser)return;
   if(cloudSaving){cloudSaveQueued=true;return;}
   cloudSaving=true;
@@ -1003,49 +997,11 @@ async function firebaseLogin(){
   catch(e){console.error(e);const messages={"auth/invalid-credential":"E-posta veya şifre hatalı.","auth/user-not-found":"Bu e-posta ile kullanıcı bulunamadı.","auth/wrong-password":"Şifre hatalı.","auth/too-many-requests":"Çok fazla deneme yapıldı. Biraz sonra tekrar deneyin.","auth/invalid-email":"E-posta adresini kontrol edin."};lerr(messages[e.code]||"Giriş yapılamadı: "+(e.message||e.code));btn.disabled=false;btn.textContent="Giriş Yap"}
 }
 function startSession(id,rem){CURUSER=id;render.bk=0;sess.set(id,rem);saveAll();$("#lg").classList.add("hid");logAct("Giriş yapıldı");page=canPage("panel")?"panel":"arac";render()}
-async function logout(){testerMode=false;stopRealtimeNotifications();cloudReady=false;try{await signOut(auth)}catch(e){console.error(e)}sess.clear();showLogin()}
-function initTesterData(){
-  // Her oturumda sıfırdan örnek veri; localStorage/Firestore kaydı yapılmaz.
-  H=DEF_H.map(h=>({...h,stok:[]}));
-  P=[
-    {id:"test-p1",ad:"Test Personel 1",prim:{sedan:30,suv:40,ticari:50}},
-    {id:"test-p2",ad:"Test Personel 2",prim:{sedan:25,suv:35,ticari:45}}
-  ];
-  K=DEF_K.map(k=>({...k}));
-  const now=new Date(),ago=new Date(now.getTime()-45*60000).toISOString();
-  J=[
-    {id:"test-j1",plaka:"06 TST 101",musteri:"Test Müşteri",musteriTuru:"bireysel",tel:"05000000001",tip:"sedan",marka:"Test Araç",pid:"test-p1",not:"Tester örnek kaydı",kalemler:[{hid:"h1",ad:"Dış Yıkama",fiyat:200}],ara:200,indirim:0,tutar:200,durum:"bekliyor",odeme:"",tarih:ago,bas:ago,stokDusuldu:false},
-    {id:"test-j2",plaka:"06 TST 202",musteri:"Örnek Firma",musteriTuru:"firma",tel:"05000000002",tip:"suv",marka:"Test SUV",pid:"test-p2",not:"Tester örnek kaydı",kalemler:[{hid:"h2",ad:"İç Temizlik",fiyat:300}],ara:300,indirim:0,tutar:300,durum:"yikaniyor",odeme:"Kart",tarih:now.toISOString(),bas:ago,stokDusuldu:false},
-    {id:"test-j3",plaka:"06 TST 303",musteri:"Deneme Veresiye",musteriTuru:"bireysel",tel:"05000000003",tip:"ticari",marka:"Test Ticari",pid:"test-p1",kalemler:[{hid:"h1",ad:"Dış Yıkama",fiyat:300}],ara:300,indirim:0,tutar:300,durum:"teslim",odeme:"Veresiye",tarih:ago,teslim:ago,tahsil:null,stokDusuldu:false}
-  ];
-  const nowIso=now.toISOString();
-  R=[{id:"test-r1",plaka:"06 TST 404",ad:"Randevu Test",tel:"05000000004",musteriTuru:"bireysel",tarih:new Date(now.getTime()+20*60000).toISOString()}];
-  G=[{id:"test-g1",tarih:nowIso,tutar:250,tip:"Gider",aciklama:"Test gideri",ad:"Test gideri"}];
-  C=[
-    {id:"test-c1",key:"bireysel|test müşteri",tur:"bireysel",ad:"Test Müşteri",tel:"05000000001"},
-    {id:"test-c2",key:"firma|örnek firma",tur:"firma",ad:"Örnek Firma",tel:"05000000002"}
-  ];
-  LOG=[];
-  S={ad:"BAŞWASH · TEST MODU",tel:"",adres:"",loy:10,ind:50,hedef:3000,acilis:8,kapanis:20,kap:2,slot:60};
-  cloudReady=false;cloudSaving=false;cloudSaveQueued=false;
-}
+async function logout(){stopRealtimeNotifications();cloudReady=false;try{await signOut(auth)}catch(e){console.error(e)}sess.clear();showLogin()}
 function boot(){
   onAuthStateChanged(auth,async user=>{
     if(!user){stopRealtimeNotifications();cloudReady=false;cloudUser=null;showLogin();return}
     cloudUser=user;
-    if(String(user.email||"").toLowerCase()===TESTER_EMAIL){
-      testerMode=true;cloudReady=false;cloudSaving=false;cloudSaveQueued=false;
-      stopRealtimeNotifications();
-      USERS=[{id:user.uid,ad:"Berat Berke (TESTER)",rol:"Yönetici",email:user.email}];
-      CURUSER=user.uid;
-      initTesterData();
-      $("#lg").classList.add("hid");
-      page="panel";
-      render();
-      toast("TESTER MODU · Değişiklikler kaydedilmez");
-      return;
-    }
-    testerMode=false;
     try{
       // Her kullanıcı kendi UID'siyle users/{UID} profilini okumalıdır.
       const profileSnap=await getDoc(doc(db,"users",user.uid));
@@ -1110,7 +1066,6 @@ function render(){
   document.querySelectorAll("#menu .menu-group").forEach(g=>{const active=!!g.querySelector(`button[data-p="${page}"]`);if(active)g.classList.add("expanded");g.querySelector(".menu-group-toggle")?.setAttribute("aria-expanded",String(g.classList.contains("expanded")))});
   $("#title").textContent=TITLES[page];
   $("#dt").innerHTML=new Date().toLocaleDateString("tr-TR",{weekday:"long",day:"numeric",month:"long",year:"numeric"})+"<br>"+esc(S.ad);
-  if(testerMode)$("#dt").innerHTML+="<br><b style=\"color:#00c8ff\">TESTER · KAYIT YOK</b>";
   const w=S.ad.split(" ");$("#lgad").innerHTML=esc(w[0].toUpperCase())+"<small>"+esc(w.slice(1).join(" ").toUpperCase()||"OTO YIKAMA")+"</small>";
   $("#c-arac").textContent=aktif().length||"";$("#c-rand").textContent=R.filter(r=>ymd(r.tarih)===bugun()).length||"";
   $("#c-stok").textContent=K.filter(k=>k.miktar<=k.min).length||"";$("#c-mus").textContent=veresiye().length||"";
@@ -1529,7 +1484,6 @@ async function yeniHesapOlustur(name,email,password,role){
   }finally{try{await signOut(secAuth)}catch(e){}}
 }
 async function rKul(){
-  if(testerMode){$("#view").innerHTML=`<div class="card"><h5>Test Kullanıcıları</h5><div class="hint info">Tester modunda gerçek kullanıcı hesabı oluşturma veya yetki değiştirme kapalıdır. Bu işlemler Firebase Authentication / users kayıtlarını kalıcı olarak değiştirirdi.</div><p class="mt">Bu oturumda yönetici yetkileriyle diğer tüm uygulama bölümlerini deneyebilirsin.</p></div>`;return}
   const u=me()||{};
   if(u.rol!=="Yönetici"){$("#view").innerHTML=`<div class="card"><h5>Kullanıcılar</h5><div class="mu">Bu bölüm yalnızca yönetici içindir.</div></div>`;return}
   $("#view").innerHTML=`<div class="row"><div class="c5"><div class="card"><h5>Yeni Hesap Ekle</h5>
@@ -1583,7 +1537,7 @@ function rAyar(){
   <select id="themeSelect" class="fc"><option value="dark" ${themePreference==="dark"?"selected":""}>🌙 Koyu Mod</option><option value="light" ${themePreference==="light"?"selected":""}>☀️ Açık Mod</option><option value="system" ${themePreference==="system"?"selected":""}>⚙️ Sistem Ayarını Kullan</option></select>
   <div class="hint info mt">Tema tercihin yalnızca bu cihazda saklanır; araç, müşteri ve muhasebe kayıtlarını etkilemez.</div>
   </div></div>
-  <div class="c6"><div class="card"><h5>Bildirimler</h5>${testerMode?`<div class="hint info mb">TESTER MODU: Bildirim testleri cihazına gönderilir; FCM tokenı ve hiçbir işletme verisi kaydedilmez.</div>`:""}<p class="mu sm">Yönetici: randevu, gecikme, teslimat, tahsilat, veresiye, stok, hedef, gün sonu ve önemli işlem uyarıları. Personel: kendisine atanan araçlar ve günlük prim özeti. Uygulama açık ve bildirim izni verilmiş cihazlarda çalışır.</p><p class="mu sm" id="bdurum"></p>
+  <div class="c6"><div class="card"><h5>Bildirimler</h5><p class="mu sm">Yönetici: randevu, gecikme, teslimat, tahsilat, veresiye, stok, hedef, gün sonu ve önemli işlem uyarıları. Personel: kendisine atanan araçlar ve günlük prim özeti. Uygulama açık ve bildirim izni verilmiş cihazlarda çalışır.</p><p class="mu sm" id="bdurum"></p>
   <div class="fx g2 mt fw"><button class="btn p" id="bizin">Bildirimleri aç</button><button class="btn" id="btest">Test bildirimi gönder</button></div></div></div>
   <div class="c6"><div class="card"><h5>Yedekleme</h5><p class="mu sm">Veriler Firebase Firestore ile bulutta tutulur ve bu cihazda da önbelleklenir. Yedek metni ayrıca dışa aktarılabilir.</p>
   <textarea id="yd" class="fc" rows="6" placeholder="Yedek metni burada görünür / geri yüklemek için yapıştırın"></textarea>
@@ -1591,19 +1545,8 @@ function rAyar(){
   $("#themeSelect").onchange=e=>setTheme(e.target.value);
   const bd=()=>{const t=$("#bdurum");if(!("Notification" in window)||!("serviceWorker" in navigator)){t.textContent="Bu tarayıcı bildirimleri desteklemiyor. iPhone'da siteyi önce Ana Ekrana ekleyin.";return}
     t.textContent={granted:"Bildirimler bu cihazda açık.",denied:"Bildirimler engellenmiş. Tarayıcı ayarlarından izin verin.",default:"Bu cihazda bildirim henüz açılmadı."}[Notification.permission]};
-  const bgonder=async()=>{
-    const r=await navigator.serviceWorker.register("/bashwash/sw.js");await navigator.serviceWorker.ready;
-    const samples=testerMode?[
-      ["BAŞWASH · Test 1","Yeni araç kaydı: 06 TST 101"],
-      ["BAŞWASH · Test 2","Sana yeni araç atandı: 06 TST 202"],
-      ["BAŞWASH · Test 3","Randevu 20 dakika sonra: 06 TST 404"],
-      ["BAŞWASH · Test 4","Ödeme alındı: 06 TST 303 · 300 ₺"]
-    ]:[["BAŞWASH","Araç hazır: 06 ABC 123 yıkandı, teslime hazır."]];
-    for(let i=0;i<samples.length;i++){
-      await r.showNotification(samples[i][0],{body:samples[i][1],icon:"/bashwash/baswash-ikon/icon-192.png",badge:"/bashwash/baswash-ikon/icon-192.png",tag:"bw-test-"+i});
-      if(i<samples.length-1)await new Promise(resolve=>setTimeout(resolve,500));
-    }
-  };
+  const bgonder=async()=>{const r=await navigator.serviceWorker.register("/bashwash/sw.js");await navigator.serviceWorker.ready;
+    await r.showNotification("BAŞWASH",{body:"Araç hazır: 06 ABC 123 yıkandı, teslime hazır.",icon:"baswash-ikon/icon-192.png",badge:"baswash-ikon/icon-192.png"})};
   $("#bizin").onclick=async()=>{try{if(!("Notification" in window)||!("serviceWorker" in navigator))return bd();await Notification.requestPermission();if(Notification.permission==="granted"){await navigator.serviceWorker.register("/bashwash/sw.js");await navigator.serviceWorker.ready;toast("Bu cihaz canlı bildirim almaya hazır ✓")}bd()}catch(e){console.error(e);toast("Bildirim açılamadı")}};
   $("#btest").onclick=async()=>{try{if(!("Notification" in window)||!("serviceWorker" in navigator))return bd();if(Notification.permission!=="granted")await Notification.requestPermission();bd();if(Notification.permission==="granted")await bgonder();else toast("Önce bildirime izin verin")}catch(e){toast("Bildirim için siteyi https adresinden açın")}};
   bd();

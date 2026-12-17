@@ -695,7 +695,7 @@ tick();sp.addEventListener("click",function(){if(Date.now()-t0>900)done()});})()
 <script type="module">
 import { initializeApp } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-app.js";
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut, createUserWithEmailAndPassword } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-auth.js";
-import { getFirestore, doc, getDoc, setDoc, updateDoc, collection, getDocs, serverTimestamp } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-firestore.js";
+import { getFirestore, doc, getDoc, setDoc, updateDoc, collection, getDocs, serverTimestamp, onSnapshot } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-firestore.js";
 import { getMessaging, getToken } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-messaging.js";
 
 const firebaseConfig = {
@@ -725,6 +725,8 @@ async function bildirimKaydet(sessiz){
   }catch(e){console.error("Bildirim kaydı:",e);if(!sessiz)toast("Bildirim kaydedilemedi");return false}
 }
 let cloudReady = false, cloudSaving = false, cloudSaveQueued = false, cloudUser = null;
+let realtimeUnsub = null;
+let notificationBaseline = null;
 
 // ================================================================
 // SABİTLER & VERİ
@@ -818,6 +820,123 @@ async function loadCloudData(){
   }
 }
 
+// Uygulama açık olan tüm oturumlarda Firestore değişikliklerini dinle.
+function stopRealtimeNotifications(){
+  if(realtimeUnsub){realtimeUnsub();realtimeUnsub=null;}
+  notificationBaseline=null;
+}
+function cloneCloudState(d){
+  return JSON.parse(JSON.stringify({
+    H:Array.isArray(d.H)?d.H:[], J:Array.isArray(d.J)?d.J:[],
+    G:Array.isArray(d.G)?d.G:[], P:Array.isArray(d.P)?d.P:[],
+    K:Array.isArray(d.K)?d.K:[], R:Array.isArray(d.R)?d.R:[],
+    C:Array.isArray(d.C)?d.C:[], S:d.S||{}, LOG:Array.isArray(d.LOG)?d.LOG:[]
+  }));
+}
+function localBusinessNotification(title,body,eventKey){
+  if(!('Notification' in window)||Notification.permission!=="granted")return;
+  try{
+    const dedupeKey="bw_notice_"+eventKey;
+    if(localStorage.getItem(dedupeKey))return;
+    localStorage.setItem(dedupeKey,"1");
+  }catch(e){}
+  const options={body,icon:"/bashwash/baswash-ikon/apple-touch-icon.png",badge:"/bashwash/baswash-ikon/favicon-48.png",tag:eventKey,renotify:false,data:{url:"/bashwash/"}};
+  if("serviceWorker" in navigator){
+    navigator.serviceWorker.ready.then(reg=>reg.showNotification(title,options)).catch(()=>{try{new Notification(title,options)}catch(e){console.warn("Bildirim gösterilemedi:",e)}});
+  }else{try{new Notification(title,options)}catch(e){console.warn("Bildirim gösterilemedi:",e)}}
+}
+function currentStaffRecord(){
+  const u=me();
+  return u&&u.rol==="Personel"?P.find(x=>String(x.ad||"").trim().toLocaleLowerCase("tr-TR")===String(u.ad||"").trim().toLocaleLowerCase("tr-TR")):null;
+}
+function isAdminNotice(){return !!me()&&isAdmin()}
+function moneyText(v){return Number(v||0).toLocaleString("tr-TR")+" ₺"}
+function appointmentText(r){
+  const d=r.tarih?new Date(r.tarih):null;
+  if(!d||isNaN(d))return `${r.plaka||"Plakasız araç"} için randevu eklendi.`;
+  const day=ymd(d)===bugun()?"Bugün":(()=>{const n=new Date();n.setDate(n.getDate()+1);return ymd(d)===ymd(n)?"Yarın":d.toLocaleDateString("tr-TR",{day:"2-digit",month:"2-digit"})})();
+  return `${day} ${hm(d)} için ${r.plaka||"Plakasız araç"} randevusu eklendi.`;
+}
+function todaysPaidJobs(list=J){return (list||[]).filter(j=>j.tahsil&&ymd(j.tahsil)===bugun())}
+function dailyRevenue(list=J){return sum(todaysPaidJobs(list),j=>Number(j.tutar||0))}
+function jobWaitStart(j){return new Date(j.bas||j.tarih||Date.now()).getTime()}
+function compareAndNotifyCloudChanges(before,after){
+  const admin=isAdminNotice(),staff=currentStaffRecord();
+  const oldJobs=new Map((before.J||[]).map(x=>[String(x.id),x]));
+  (after.J||[]).forEach(j=>{
+    const old=oldJobs.get(String(j.id)),plate=String(j.plaka||"Plakasız araç");
+    if(!old){
+      if(admin)localBusinessNotification("Yeni araç kaydı",`${plate} · ${j.musteri||"Müşteri belirtilmedi"}`,"newcar_"+j.id);
+      if(staff&&j.pid===staff.id){
+        const detail=`${plate} · ${(j.kalemler||[]).map(x=>x.ad).join(", ")||"Hizmet belirtilmedi"}${j.not?" · Not: "+j.not:""}`;
+        localBusinessNotification("Sana yeni araç atandı",detail,"assigned_"+j.id);
+        if(j.durum==="bekliyor")localBusinessNotification("Sıradaki araç hazır",detail,"queue_"+j.id+"_"+(j.tarih||""));
+      }
+      return;
+    }
+    if(staff&&old.pid!==staff.id&&j.pid===staff.id)
+      localBusinessNotification("Sana yeni araç atandı",`${plate} · ${(j.kalemler||[]).map(x=>x.ad).join(", ")||"Hizmet belirtilmedi"}${j.not?" · Not: "+j.not:""}`,"assigned_"+j.id+"_"+(j.pid||""));
+    if(staff&&old.durum!=="bekliyor"&&j.durum==="bekliyor"&&j.pid===staff.id)
+      localBusinessNotification("Sıradaki araç hazır",`${plate} · ${(j.kalemler||[]).map(x=>x.ad).join(", ")||"Hizmet belirtilmedi"}${j.not?" · Not: "+j.not:""}`,"queue_"+j.id+"_"+(j.tarih||""));
+    if(admin&&old.durum!=="teslim"&&j.durum==="teslim")
+      localBusinessNotification("Araç teslim edildi",`${plate} · ${moneyText(j.tutar)} · ${j.odeme||"Ödeme türü yok"}${j.tahsil?" · Tahsil edildi":" · Tahsilat bekliyor"}`,"delivered_"+j.id+"_"+(j.teslim||j.tarih||""));
+    if(admin&&!old.tahsil&&j.tahsil)
+      localBusinessNotification("Ödeme alındı",`${plate} · ${moneyText(j.tutar)} · ${j.odeme||"Ödeme türü yok"}`,"paid_"+j.id+"_"+j.tahsil);
+  });
+  if(admin){
+    const oldAppointments=new Map((before.R||[]).map(x=>[String(x.id),x]));
+    (after.R||[]).forEach(r=>{if(!oldAppointments.has(String(r.id)))localBusinessNotification("Yeni randevu eklendi",appointmentText(r),"appointment_"+r.id)});
+    const oldStock=new Map((before.K||[]).map(x=>[String(x.id),x]));
+    (after.K||[]).forEach(k=>{const old=oldStock.get(String(k.id));if(old&&Number(old.miktar)>Number(old.min)&&Number(k.miktar)<=Number(k.min))localBusinessNotification("Stok kritik seviyede",`${k.ad}: ${k.miktar} ${k.birim||""} kaldı (minimum ${k.min}).`,"stocklow_"+k.id+"_"+bugun())});
+    const oldRevenue=dailyRevenue(before.J||[]),newRevenue=dailyRevenue(after.J||[]),target=Number(after.S?.hedef||0);
+    if(target>0&&oldRevenue<target&&newRevenue>=target)localBusinessNotification("Günlük ciro hedefi tamamlandı",`Bugünkü ciro ${moneyText(newRevenue)}. Hedef ${moneyText(target)}.`,"goal_"+bugun());
+    const oldVisits={},newVisits={};
+    (before.J||[]).filter(j=>!j.eski).forEach(j=>{const key=String(j.plaka||"").toUpperCase();oldVisits[key]=(oldVisits[key]||0)+1});
+    (after.J||[]).filter(j=>!j.eski).forEach(j=>{const key=String(j.plaka||"").toUpperCase();newVisits[key]=(newVisits[key]||0)+1});
+    const loyaltyStep=Number(after.S?.loy||0);
+    if(loyaltyStep>0)(after.J||[]).filter(j=>!j.eski).forEach(j=>{const key=String(j.plaka||"").toUpperCase(),n=newVisits[key]||0;if(n>0&&n%loyaltyStep===0&&n>(oldVisits[key]||0))localBusinessNotification("Sadakat indirimi hakkı doğdu",`${j.musteri||"Müşteri"} · ${j.plaka} için ${after.S?.ind||0}% indirim hakkı. WhatsApp'tan haber verebilirsiniz.`,"loyalty_"+key+"_"+n)});
+    const oldLogs=new Set((before.LOG||[]).map(x=>String(x.id)));
+    (after.LOG||[]).filter(x=>!oldLogs.has(String(x.id))).forEach(x=>{const a=String(x.action||"");if(/silindi|silme|hesap oluşturuldu|kullanıcı eklendi|tüm veriler/i.test(a))localBusinessNotification("Önemli işlem",`${a}${x.detail?" · "+x.detail:""} · ${x.u||"Kullanıcı"}`,"important_"+x.id)});
+  }
+}
+function runTimedNotifications(){
+  if(!cloudReady||!auth.currentUser||!me()||!("Notification" in window)||Notification.permission!=="granted")return;
+  const now=Date.now(),admin=isAdminNotice(),staff=currentStaffRecord();
+  if(admin){
+    (R||[]).forEach(r=>{const t=new Date(r.tarih).getTime();if(Number.isFinite(t)&&t>now&&t-now<=30*60*1000&&t-now>0)localBusinessNotification("Randevu 30 dakika sonra",`${r.plaka||"Plakasız araç"} · ${r.ad||"Müşteri"} · ${hm(r.tarih)}`,"appointment30_"+r.id)});
+    (J||[]).filter(j=>j.durum==="bekliyor"||j.durum==="yikaniyor").forEach(j=>{const elapsed=(now-jobWaitStart(j))/60000,limit=j.durum==="bekliyor"?30:60;if(elapsed>=limit)localBusinessNotification("Araç uzun süredir bekliyor",`${j.plaka} · ${j.durum==="bekliyor"?"Sırada":"Yıkamada"} ${Math.floor(elapsed)} dakikadır bekliyor.`,"wait_"+j.id+"_"+j.durum+"_"+bugun())});
+    (veresiye()||[]).forEach(j=>{const age=Math.floor((now-new Date(j.teslim||j.tarih).getTime())/86400000);if(age>=30||Number(j.tutar||0)>=5000)localBusinessNotification("Veresiye borcu hatırlatması",`${j.musteri||"Müşteri"} · ${j.plaka} · ${moneyText(j.tutar)} · ${age>=30?age+" gündür açık":"yüksek tutarlı açık borç"}`,"debt_"+j.id+"_"+bugun())});
+    (K||[]).filter(k=>Number(k.miktar)<=Number(k.min)).forEach(k=>localBusinessNotification("Stok kritik seviyede",`${k.ad}: ${k.miktar} ${k.birim||""} kaldı (minimum ${k.min}).`,"stocklow_"+k.id+"_"+bugun()));
+    const closeHour=Number(S.kapanis??20),d=new Date(),closeAt=new Date(d.getFullYear(),d.getMonth(),d.getDate(),closeHour,0,0).getTime();
+    if(now>=closeAt){const income=dailyRevenue(),expenses=sum((G||[]).filter(g=>ymd(g.tarih)===bugun()),g=>Number(g.tutar||0)),count=(J||[]).filter(j=>j.durum==="teslim"&&ymd(j.teslim||j.tarih)===bugun()).length;localBusinessNotification("Gün sonu özeti",`${count} araç · Ciro ${moneyText(income)} · Gider ${moneyText(expenses)} · Net ${moneyText(income-expenses)}`,"closing_"+bugun())}
+  }
+  if(staff){
+    const closeHour=Number(S.kapanis??20),d=new Date(),closeAt=new Date(d.getFullYear(),d.getMonth(),d.getDate(),closeHour,0,0).getTime();
+    if(now>=closeAt){const jobs=todaysPaidJobs().filter(j=>j.pid===staff.id),count=jobs.length,prime=sum(jobs,j=>Number(primTutar(j)||0));localBusinessNotification("Günlük prim özetin",`Bugün ${count} araç · Hak ettiğin prim ${moneyText(prime)}.`,"staffprime_"+staff.id+"_"+bugun())}
+  }
+}
+function applyRealtimeCloudState(d){
+  H=Array.isArray(d.H)?d.H.map(h=>({...h,stok:h.stok||[]})):H;
+  J=Array.isArray(d.J)?d.J.map(j=>j.durum==="odendi"?{...j,durum:"teslim",tahsil:j.odemeTarih||j.tarih}:j):J;
+  G=Array.isArray(d.G)?d.G:G; P=Array.isArray(d.P)?d.P:P;
+  K=Array.isArray(d.K)?d.K:K; R=Array.isArray(d.R)?d.R:R; C=Array.isArray(d.C)?d.C:C;
+  S={...S,...(d.S||{})}; LOG=Array.isArray(d.LOG)?d.LOG:LOG;
+}
+function startRealtimeNotifications(){
+  stopRealtimeNotifications();
+  notificationBaseline=cloneCloudState({H,J,G,P,K,R,C,S,LOG});
+  realtimeUnsub=onSnapshot(cloudDoc,snap=>{
+    if(!snap.exists())return;
+    const incoming=cloneCloudState(snap.data());
+    if(notificationBaseline)compareAndNotifyCloudChanges(notificationBaseline,incoming);
+    notificationBaseline=incoming;
+    applyRealtimeCloudState(incoming);
+    if($("#lg").classList.contains("hid")&&!$("#dr").classList.contains("open")&&!document.activeElement.matches("input,select,textarea"))render();
+  },err=>{console.error("Canlı bildirim dinleyicisi:",err)});
+  if(!window.bwNotificationTimer)window.bwNotificationTimer=setInterval(runTimedNotifications,30000);
+  runTimedNotifications();
+}
+
 // ================================================================
 // YARDIMCILAR
 // ================================================================
@@ -878,10 +997,10 @@ async function firebaseLogin(){
   catch(e){console.error(e);const messages={"auth/invalid-credential":"E-posta veya şifre hatalı.","auth/user-not-found":"Bu e-posta ile kullanıcı bulunamadı.","auth/wrong-password":"Şifre hatalı.","auth/too-many-requests":"Çok fazla deneme yapıldı. Biraz sonra tekrar deneyin.","auth/invalid-email":"E-posta adresini kontrol edin."};lerr(messages[e.code]||"Giriş yapılamadı: "+(e.message||e.code));btn.disabled=false;btn.textContent="Giriş Yap"}
 }
 function startSession(id,rem){CURUSER=id;render.bk=0;sess.set(id,rem);saveAll();$("#lg").classList.add("hid");logAct("Giriş yapıldı");page=canPage("panel")?"panel":"arac";render()}
-async function logout(){cloudReady=false;try{await signOut(auth)}catch(e){console.error(e)}sess.clear();showLogin()}
+async function logout(){stopRealtimeNotifications();cloudReady=false;try{await signOut(auth)}catch(e){console.error(e)}sess.clear();showLogin()}
 function boot(){
   onAuthStateChanged(auth,async user=>{
-    if(!user){cloudReady=false;cloudUser=null;showLogin();return}
+    if(!user){stopRealtimeNotifications();cloudReady=false;cloudUser=null;showLogin();return}
     cloudUser=user;
     try{
       // Her kullanıcı kendi UID'siyle users/{UID} profilini okumalıdır.
@@ -904,6 +1023,7 @@ function boot(){
       CURUSER=user.uid;
       await loadCloudData();
       migrateCustomers();
+      startRealtimeNotifications();
       $("#lg").classList.add("hid");
       page=canPage("panel")?"panel":"arac";
       render();
@@ -968,19 +1088,19 @@ document.addEventListener("click",e=>{const d=e.target.dataset;
     else if(d.a==="tN"||d.a==="tK"){j.tahsil=now;j.odeme=d.a==="tN"?"Nakit":"Kart";if(!j.stokDusuldu)applyStockForJob(j,1);logAct("Veresiye tahsilatı",`${j.plaka} · ${j.odeme} · ${j.tutar} TL`);toast("Veresiye tahsil edildi ✓")}
     saveAll();render()}
   else if(d.rc){const r=R.find(x=>x.id===d.rc);R=R.filter(x=>x.id!==d.rc);saveAll();openDr({plaka:r.plaka,musteri:r.ad,tel:r.tel,not:r.not,musteriTuru:r.musteriTuru})}
-  else if(d.rd){R=R.filter(x=>x.id!==d.rd);saveAll();render()}
+  else if(d.rd){const r=R.find(x=>x.id===d.rd);R=R.filter(x=>x.id!==d.rd);logAct("Randevu silindi",r?.plaka||d.rd);saveAll();render()}
   else if(d.rday){rgun=d.rday;rsaat=null;render()}
   else if(d.rslot){rsaat=d.rslot;render()}
   else if(d.rnav){if(d.rnav==="0")rgun=bugun();else{const x=new Date(rgun+"T12:00");x.setDate(x.getDate()+ +d.rnav);rgun=ymd(x)}rsaat=null;render()}
   else if(d.sk){const k=K.find(x=>x.id===d.sk);k.miktar=Math.max(0,+(k.miktar+ +d.dl).toFixed(2));saveAll();render()}
-  else if(d.sd){if(!isAdmin())return toast("Silme yetkiniz yok");if(confirm("Stok kalemi silinsin mi?")){K=K.filter(x=>x.id!==d.sd);saveAll();render()}}
-  else if(d.pd){if(confirm("Personel silinsin mi?")){P=P.filter(x=>x.id!==d.pd);saveAll();render()}}
-  else if(d.hd){if(confirm("Hizmet silinsin mi?")){H=H.filter(x=>x.id!==d.hd);saveAll();render()}}
-  else if(d.gd){G=G.filter(x=>x.id!==d.gd);saveAll();render()}
+  else if(d.sd){if(!isAdmin())return toast("Silme yetkiniz yok");if(confirm("Stok kalemi silinsin mi?")){const k=K.find(x=>x.id===d.sd);K=K.filter(x=>x.id!==d.sd);logAct("Stok kalemi silindi",k?.ad||d.sd);saveAll();render()}}
+  else if(d.pd){if(confirm("Personel silinsin mi?")){const p=P.find(x=>x.id===d.pd);P=P.filter(x=>x.id!==d.pd);logAct("Personel silindi",p?.ad||d.pd);saveAll();render()}}
+  else if(d.hd){if(confirm("Hizmet silinsin mi?")){const h=H.find(x=>x.id===d.hd);H=H.filter(x=>x.id!==d.hd);logAct("Hizmet silindi",h?.ad||d.hd);saveAll();render()}}
+  else if(d.gd){const g=G.find(x=>x.id===d.gd);G=G.filter(x=>x.id!==d.gd);logAct("Gider kaydı silindi",g?.ad||d.gd);saveAll();render()}
   else if(d.edit){const j=J.find(x=>x.id===d.edit);if(j)openDr(j,j.id)}
   else if(d.cust)customerDetail(d.cust);
-  else if(d.ud){if(d.ud===CURUSER||d.ud==="u1")return;if(confirm("Kullanıcı silinsin mi?")){USERS=USERS.filter(x=>x.id!==d.ud);saveAll();render()}}
-  else if(d.ed){if(confirm("Bu geçmiş kayıt silinsin mi?")){J=J.filter(x=>x.id!==d.ed);saveAll();render()}}
+  else if(d.ud){if(d.ud===CURUSER||d.ud==="u1")return;if(confirm("Kullanıcı silinsin mi?")){const u=USERS.find(x=>x.id===d.ud);USERS=USERS.filter(x=>x.id!==d.ud);logAct("Kullanıcı silindi",u?.ad||d.ud);saveAll();render()}}
+  else if(d.ed){if(confirm("Bu geçmiş kayıt silinsin mi?")){const j=J.find(x=>x.id===d.ed);J=J.filter(x=>x.id!==d.ed);logAct("Geçmiş kayıt silindi",j?.plaka||d.ed);saveAll();render()}}
   else if(d.go)go(d.go);
 });
 document.addEventListener("change",e=>{const d=e.target.dataset,v=e.target.value;
@@ -1417,7 +1537,7 @@ function rAyar(){
   <select id="themeSelect" class="fc"><option value="dark" ${themePreference==="dark"?"selected":""}>🌙 Koyu Mod</option><option value="light" ${themePreference==="light"?"selected":""}>☀️ Açık Mod</option><option value="system" ${themePreference==="system"?"selected":""}>⚙️ Sistem Ayarını Kullan</option></select>
   <div class="hint info mt">Tema tercihin yalnızca bu cihazda saklanır; araç, müşteri ve muhasebe kayıtlarını etkilemez.</div>
   </div></div>
-  <div class="c6"><div class="card"><h5>Bildirimler</h5><p class="mu sm" id="bdurum"></p>
+  <div class="c6"><div class="card"><h5>Bildirimler</h5><p class="mu sm">Yönetici: randevu, gecikme, teslimat, tahsilat, veresiye, stok, hedef, gün sonu ve önemli işlem uyarıları. Personel: kendisine atanan araçlar ve günlük prim özeti. Uygulama açık ve bildirim izni verilmiş cihazlarda çalışır.</p><p class="mu sm" id="bdurum"></p>
   <div class="fx g2 mt fw"><button class="btn p" id="bizin">Bildirimleri aç</button><button class="btn" id="btest">Test bildirimi gönder</button></div></div></div>
   <div class="c6"><div class="card"><h5>Yedekleme</h5><p class="mu sm">Veriler Firebase Firestore ile bulutta tutulur ve bu cihazda da önbelleklenir. Yedek metni ayrıca dışa aktarılabilir.</p>
   <textarea id="yd" class="fc" rows="6" placeholder="Yedek metni burada görünür / geri yüklemek için yapıştırın"></textarea>
@@ -1427,13 +1547,13 @@ function rAyar(){
     t.textContent={granted:"Bildirimler bu cihazda açık.",denied:"Bildirimler engellenmiş. Tarayıcı ayarlarından izin verin.",default:"Bu cihazda bildirim henüz açılmadı."}[Notification.permission]};
   const bgonder=async()=>{const r=await navigator.serviceWorker.register("/bashwash/sw.js");await navigator.serviceWorker.ready;
     await r.showNotification("BAŞWASH",{body:"Araç hazır: 06 ABC 123 yıkandı, teslime hazır.",icon:"baswash-ikon/icon-192.png",badge:"baswash-ikon/icon-192.png"})};
-  $("#bizin").onclick=async()=>{try{if(!("Notification" in window))return bd();if(!VAPID_KEY)return toast("Önce VAPID anahtarını koda ekleyin");await Notification.requestPermission();bd();if(Notification.permission==="granted"&&await bildirimKaydet())toast("Bu cihaz bildirim alacak ✓")}catch(e){toast("Bildirim açılamadı")}};
+  $("#bizin").onclick=async()=>{try{if(!("Notification" in window)||!("serviceWorker" in navigator))return bd();await Notification.requestPermission();if(Notification.permission==="granted"){await navigator.serviceWorker.register("/bashwash/sw.js");await navigator.serviceWorker.ready;toast("Bu cihaz canlı bildirim almaya hazır ✓")}bd()}catch(e){console.error(e);toast("Bildirim açılamadı")}};
   $("#btest").onclick=async()=>{try{if(!("Notification" in window)||!("serviceWorker" in navigator))return bd();if(Notification.permission!=="granted")await Notification.requestPermission();bd();if(Notification.permission==="granted")await bgonder();else toast("Önce bildirime izin verin")}catch(e){toast("Bildirim için siteyi https adresinden açın")}};
   bd();
   $("#ssv").onclick=()=>{S={...S,ad:$("#sa").value.trim()||"BAŞWASH",tel:$("#st").value,adres:$("#sd").value,loy:+$("#sl").value||0,ind:Math.min(100,+$("#si").value||0),hedef:+$("#sh").value||0,acilis:+$("#sac").value,kapanis:+$("#skp").value||20,kap:Math.max(1,+$("#skap").value||1),slot:+$("#ssl").value||60};saveAll();logAct("Ayarlar güncellendi");toast("Kaydedildi ✓");render()};
   $("#ya").onclick=()=>{$("#yd").value=JSON.stringify({H,J,G,P,K,R,C,S,LOG,USERS});$("#yd").select();toast("Yedek hazır — kopyalayın")};
   $("#yg").onclick=()=>{try{const d=JSON.parse($("#yd").value);if(!Array.isArray(d.J)||!Array.isArray(d.H))throw 0;if(!confirm("Mevcut veriler yedekle değiştirilecek. Emin misiniz?"))return;H=d.H.map(h=>({...h,stok:h.stok||[]}));J=d.J.map(j=>j.durum==="odendi"?{...j,durum:"teslim",tahsil:j.odemeTarih||j.tarih}:j);G=d.G||[];P=d.P||[];K=d.K||[];R=d.R||[];C=Array.isArray(d.C)?d.C:[];S={...S,...d.S};LOG=d.LOG||[];migrateCustomers();if(Array.isArray(d.USERS)&&d.USERS.some(u=>u.ph)){USERS=d.USERS;if(!USERS.some(u=>u.id===CURUSER)){logout();return}}saveAll();toast("Geri yüklendi ✓");render()}catch(e){toast("Geçersiz yedek metni")}};
-  $("#ys").onclick=()=>{if(confirm("TÜM kayıtlar silinecek (kullanıcılar kalır). Emin misiniz?")&&confirm("Bu işlem geri alınamaz!")){J=[];G=[];R=[];C=[];LOG=[];saveAll();render()}}}
+  $("#ys").onclick=()=>{if(confirm("TÜM kayıtlar silinecek (kullanıcılar kalır). Emin misiniz?")&&confirm("Bu işlem geri alınamaz!")){J=[];G=[];R=[];C=[];LOG=[];logAct("Tüm veriler silindi","Yönetici tarafından tüm işletme kayıtları temizlendi");saveAll();render()}}}
 
 boot();
 </script>
